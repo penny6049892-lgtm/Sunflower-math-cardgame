@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>🌻 向日葵數學牌卡遊戲｜4位數最佳化</title>
+<style>
+  :root{
+    --amber:#f59e0b; --amber-50:#fff7ed; --amber-100:#ffedd5; --amber-200:#fed7aa;
+    --ink:#1f2937; --muted:#6b7280; --ok:#10b981; --bad:#ef4444;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:linear-gradient(#fff7e0,#fff);color:var(--ink);
+       font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,"Apple Color Emoji","Segoe UI Emoji";}
+  .wrap{max-width:1120px;margin:24px auto;padding:16px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+  h1{margin:0;font-size:clamp(20px,4vw,28px);font-weight:900;letter-spacing:.2px;display:flex;align-items:center;gap:8px}
+  .panel{background:#fff;border:1px solid #f3f4f6;border-radius:18px;padding:14px;box-shadow:0 2px 6px #0000000e;margin:10px 0}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .spacer{flex:1}
+  .btn{padding:8px 12px;border-radius:12px;border:1px solid #e5e7eb;background:#fff;cursor:pointer;font-weight:700}
+  .btn:hover{box-shadow:0 2px 6px #00000012}
+  .btn.primary{background:var(--ok);border-color:#059669;color:#fff}
+  .btn.warn{background:#fff7ed;border-color:#fdba74}
+  .btn.ghost{background:transparent;border-color:#e5e7eb}
+  select,input{padding:6px 10px;border-radius:10px;border:1px solid #d1d5db;background:#fff}
+  .hint{color:var(--muted);font-size:12px;margin-top:4px}
+  .cards{display:flex;flex-wrap:wrap;gap:10px}
+  .card{width:58px;height:78px;border-radius:16px;display:grid;place-items:center;
+        font-size:24px;font-weight:900;border:1px solid #fcd34d;background:#fff;cursor:pointer;user-select:none;
+        transition:.15s transform, .15s box-shadow; position:relative; overflow:hidden}
+  .card:hover{transform:translateY(-2px); box-shadow:0 6px 10px #00000014}
+  .card.used{background:#fef3c7;color:#a3a3a3;border-color:#fde68a;cursor:not-allowed;transform:none;box-shadow:none}
+  .card::before{content:'🌻'; position:absolute; right:-6px; top:-6px; font-size:22px;opacity:.75}
+  .slots{display:flex;gap:10px;align-items:flex-end}
+  .slot{position:relative;width:66px;height:92px;border-radius:18px;border:2px dashed #fcd34d;color:#d1d5db;
+        background:#fffaf0;display:grid;place-items:center;font-size:28px;font-weight:800;cursor:pointer}
+  .slot.filled{border-style:solid;border-color:#f59e0b;background:#fff1c7;color:#111827}
+  .slot.active{outline:3px solid #fbbf24}
+  .slot .clear{position:absolute;bottom:-20px;left:50%;transform:translateX(-50%);font-size:12px;color:#2563eb;background:none;border:none;cursor:pointer}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace}
+  .score{padding:6px 10px;border-radius:999px;background:#fff;border:1px solid #e5e7eb}
+  .petal{position:fixed;pointer-events:none;will-change:transform;animation:fly 1200ms cubic-bezier(.2,.6,.2,1) forwards}
+  @keyframes fly{
+    0%{transform:translate(var(--sx),var(--sy)) scale(.6) rotate(0deg); opacity:0}
+    20%{opacity:1}
+    100%{transform:translate(var(--tx),var(--ty)) scale(1.2) rotate(360deg); opacity:0}
+  }
+  .table{width:100%; border-collapse:collapse}
+  .table th,.table td{border-top:1px solid #eee;padding:6px 8px;font-size:12px;text-align:left}
+  /* QR overlay */
+  .qr-wrap{display:none;position:fixed;inset:0;background:#00000088;align-items:center;justify-content:center;z-index:50}
+  .qr-box{background:#fff;border-radius:16px;padding:16px;box-shadow:0 10px 24px #00000022;max-width:90vw}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🌻 向日葵數學牌卡遊戲｜4位數最佳化</h1>
+    <div class="row">
+      <div class="score">分數：<b id="score">0</b>　關卡：<b id="round">1</b>/<b id="roundTotal">10</b></div>
+      <button class="btn" id="btnRestart">重新開始</button>
+      <button class="btn ghost" id="btnClearB">清空 B</button>
+      <button class="btn" id="btnExport">下載教師紀錄 CSV</button>
+      <button class="btn warn" id="btnShowQR">顯示本頁 QR Code</button>
+    </div>
+  </header>
+
+  <section class="panel">
+    <div class="hint">
+      規則：0–9 十張牌不可重複；A 為系統隨機四位數（首位不可 0）。題型隨機：
+      ① 與 A 相差最大/最小（|A−B|，<b>此題型為避免絕對值，A 的千位不為 1</b>，並算出差）
+      ② 與 A 相減最大/最小（A−B，算出差）
+      ③ 與 A 相加最大/最小（A＋B，算出和）。
+      學生選出 B，預設從千位開始，首位不可放 0。
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="hint" style="margin-bottom:6px">牌卡（灰色為已使用）：</div>
+    <div class="cards" id="cards"></div>
+  </section>
+
+  <section class="panel">
+    <div class="row" style="justify-content:space-between">
+      <div style="min-width:300px">
+        <div class="hint">A（系統隨機出題）</div>
+        <div class="slots" id="slotsA"></div>
+      </div>
+      <div style="align-self:center;font-size:24px;font-weight:900" id="opIcon">?</div>
+      <div>
+        <div class="hint">B（學生作答，從千位開始）</div>
+        <div class="slots" id="slotsB"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="row" style="justify-content:space-between">
+      <div class="row" style="gap:8px">
+        <button class="btn primary" id="btnCheck">檢查答案（Enter）</button>
+        <button class="btn" id="btnNext">下一題</button>
+      </div>
+      <div class="hint">關卡模式：10 題。最佳解 +10 分（此版不扣分）。</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <details>
+      <summary><b>錯題回顧</b>（本輪未達最佳）</summary>
+      <div class="hint">欄位：題次、A、題型、目標、你的 B、當前值、最佳 B、最佳值、作答秒數</div>
+      <table class="table" id="wrongTable">
+        <thead><tr>
+          <th>#</th><th>A</th><th>題型</th><th>目標</th><th>B</th><th>值</th><th>最佳B</th><th>最佳值</th><th>秒</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+  </section>
+
+  <section class="panel">
+    <details>
+      <summary><b>教師模式</b>（作答明細）</summary>
+      <div class="hint">自動記錄：時間、題型、目標、A、B、當前值、最佳 B 與值、是否最佳、耗時（秒）。</div>
+      <table class="table" id="logTable">
+        <thead><tr>
+          <th>#</th><th>時間</th><th>題型</th><th>目標</th><th>A</th><th>B</th><th>值</th><th>最佳B</th><th>最佳值</th><th>最佳？</th><th>秒</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+  </section>
+</div>
+
+<!-- QR overlay -->
+<div class="qr-wrap" id="qrWrap">
+  <div class="qr-box">
+    <div id="qrcode"></div>
+    <div class="row" style="margin-top:10px; justify-content:space-between">
+      <div class="hint mono" style="max-width:260px;word-break:break-all">網址：<span id="qrURL"></span></div>
+      <button class="btn" id="btnCloseQR">關閉</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ====== QRCode (embedded library, qrcodejs) ======
+/*! qrcode.js v1.0.0 (MIT) | https://github.com/davidshimjs/qrcodejs */
+!function(o){function u(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this.parsedData=[];for(var b=0,d=this.data.length;d>b;b++){var e=[],f=this.data.charCodeAt(b);f>65536?(e[0]=240|(1835008&f)>>>18,e[1]=128|(258048&f)>>>12,e[2]=128|(4032&f)>>>6,e[3]=128|63&f):f>2048?(e[0]=224|(61440&f)>>>12,e[1]=128|(4032&f)>>>6,e[2]=128|63&f):f>128?(e[0]=192|(1984&f)>>>6,e[1]=128|63&f):e[0]=f,this.parsedData.push(e)}this.parsedData=Array.prototype.concat.apply([],this.parsedData)}function t(a,b){this.typeNumber=a,this.errorCorrectLevel=b,this.modules=null,this.moduleCount=0,this.dataCache=null,this.dataList=[]}function r(a,b){if(void 0==a.length)throw new Error(a.length+"/"+b);for(var c=0;c<a.length&&0==a[c];)c++;this.num=new Array(a.length-c+b);for(var d=0;d<a.length-c;d++)this.num[d]=a[d+c]}function n(a,b){this.totalCount=a,this.dataCount=b}function e(){this.buffer=[],this.length=0}function h(){return"undefined"!=typeof CanvasRenderingContext2D}function i(){var a=!1,b=navigator.userAgent;return/android/i.test(b)&&(a=!0,aMat=b.toString().match(/android ([0-9\\.]+)/i),aMat&&aMat[1]&&(a=parseFloat(aMat[1]))),a}function s(a,b){for(var c=1,e=a.length,f=0;e>=c;c++)f+=a[e-c]*b;return f}var c={PAD0:236,PAD1:17,MODE_NUMBER:1,MODE_ALPHA_NUM:2,MODE_8BIT_BYTE:4,MODE_KANJI:8};u.prototype={getLength:function(){return this.parsedData.length},write:function(a){for(var b=0,c=this.parsedData.length;c>b;b++)a.put(this.parsedData[b],8)}};t.prototype={addData:function(a){var b=new u(a);this.dataList.push(b),this.dataCache=null},isDark:function(a,b){if(0>b||this.moduleCount<=a||0>b||this.moduleCount<=b)throw new Error(a+","+b);return this.modules[a][b]},getModuleCount:function(){return this.moduleCount},make:function(){if(this.typeNumber<1){for(var a=1;a<40;a++){for(var b=n.getRSBlocks(a,this.errorCorrectLevel),c=new e,d=0;d<b.length;d++)c.put(b[d].dataCount,8);for(var f=0;f<this.dataList.length;f++){var g=this.dataList[f];c.put(g.getLength(),8),g.write(c)}for(var h=0,d=0;d<b.length;d++)h+=b[d].dataCount;for(c.put(0,4);c.getLengthInBits()<=8*h;)c.put(0,4);c.put(0,4),c.put(0,4);var i=c.getLengthInBits()/8;if(i<=h){this.typeNumber=a;break}}}this.makeImpl(!1,this.getBestMaskPattern())},makeImpl:function(a,b){this.moduleCount=4*this.typeNumber+17,this.modules=new Array(this.moduleCount);for(var c=0;c<this.moduleCount;c++){this.modules[c]=new Array(this.moduleCount);for(var d=0;d<this.moduleCount;d++)this.modules[c][d]=null}this.setupPositionProbePattern(0,0),this.setupPositionProbePattern(this.moduleCount-7,0),this.setupPositionProbePattern(0,this.moduleCount-7),this.setupPositionAdjustPattern(),this.setupTimingPattern(),this.setupTypeInfo(a,b),this.typeNumber>=7&&this.setupTypeNumber(a),void 0==this.dataCache&&(this.dataCache=t.createData(this.typeNumber,this.errorCorrectLevel,this.dataList)),this.mapData(this.dataCache,b)},setupPositionProbePattern:function(a,b){for(var c=-1;7>=c;c++)if(!(-1>=a+c||this.moduleCount<=a+c))for(var d=-1;7>=d;d++)-1>=b+d||this.moduleCount<=b+d||(this.modules[a+c][b+d]=0<=c&&c<=6&&(0==d||6==d)||0<=d&&d<=6&&(0==c||6==c)||2<=c&&c<=4&&2<=d&&d<=4?!0:!1)},getBestMaskPattern:function(){for(var a=0,b=0,c=0;8>c;c++){this.makeImpl(!0,c);var d=n.getLostPoint(this);(0==c||a>d)&&(a=d,b=c)}return b},createMovieClip:function(a,b,c){var d=a.createEmptyMovieClip(b,c),e=1;this.make();for(var f=0;f<this.modules.length;f++)for(var g=f*e,h=0;h<this.modules[f].length;h++){var i=h*e,j=this.modules[f][h];j&&(d.beginFill(0,100),d.moveTo(i,g),d.lineTo(i+e,g),d.lineTo(i+e,g+e),d.lineTo(i,g+e),d.endFill())}return d},setupTimingPattern:function(){for(var a=8;a<this.moduleCount-8;a++)null==this.modules[a][6]&&(this.modules[a][6]=a%2==0),null==this.modules[6][a]&&(this.modules[6][a]=a%2==0)},setupPositionAdjustPattern:function(){for(var a=n.getPatternPosition(this.typeNumber),b=0;b<a.length;b++)for(var c=0;c<a.length;c++){var d=a[b],e=a[c];if(null==this.modules[d][e])for(var f=-2;2>=f;f++)for(var g=-2;2>=g;g++)this.modules[d+f][e+g]=-2==f||2==f||-2==g||2==g||0==f&&0==g?!0:!1}},setupTypeNumber:function(a){for(var b=n.getBCHTypeNumber(this.typeNumber),c=0;18>c;c++){var d=!a&&1==(1&b>>c);this.modules[Math.floor(c/3)][c%3+this.moduleCount-8-3]=d,this.modules[c%3+this.moduleCount-8-3][Math.floor(c/3)]=d}},setupTypeInfo:function(a,b){for(var c=n.getBCHTypeInfo(this.errorCorrectLevel<<3|b),d=0;15>d;d++){var e=!a&&1==(1&c>>d);6>d?this.modules[d][8]=e:8>d?this.modules[d+1][8]=e:this.modules[this.moduleCount-15+d][8]=e}for(var d=0;15>d;d++){var e=!a&&1==(1&c>>d);8>d?this.modules[8][this.moduleCount-d-1]=e:9>d?this.modules[8][15-d-1]=e:this.modules[8][15-d-1+1]=e}this.modules[this.moduleCount-8][8]=!a},mapData:function(a,b){for(var c=-1,d=this.moduleCount-1,e=7,f=0,g=this.moduleCount-1;g>0;g-=2){for(6==g&&g--;;;){for(var h=0;2>h;h++)if(null==this.modules[d][g-h]){var i=!1;f<a.length&&(i=1==(1&a[f]>>>e));var j=n.getMask(b,d,g-h);this.modules[d][g-h]=j? !i:i, e--, -1==e&&(f++,e=7)}if(d+=c,0>d||this.moduleCount<=d){d-=c,c=-c;break}}}},t.PAD0=c.PAD0,t.PAD1=c.PAD1,t.createData=function(a,b,c){for(var d=n.getRSBlocks(a,b),f=new e,g=0;g<c.length;g++){var h=c[g];f.put(h.mode,4),f.put(h.getLength(),n.getLengthInBits(h.mode,a)),h.write(f)}for(var i=0,g=0;g<d.length;g++)i+=d[g].dataCount;for(;f.getLengthInBits()>8*i;)throw new Error("code length overflow. ("+f.getLengthInBits()+">"+8*i+")");for(f.getLengthInBits()+4<=8*i&&f.put(0,4);f.put(0,4),f.put(0,4);var j=0; i>f.getLengthInBits()/8; j++)f.put(0,8);for(;!(f.getLengthInBits()%8==0);)f.put(0,1);return n.createBytes(f,d)},n.PATTERN_POSITION_TABLE=[[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,108,134,166],[6,30,58,86,114,142,170]],n.G15=1335,n.G18=7973,n.G15_MASK=21522,n.getBCHTypeInfo=function(a){for(var b=a<<10; s(b,1023)>=0;)b^=1023<<s(b,1023);return a<<10|b},n.getBCHTypeNumber=function(a){for(var b=a<<12; s(b,4095)>=0;)b^=4095<<s(b,4095);return a<<12|b},n.getPatternPosition=function(a){return n.PATTERN_POSITION_TABLE[a-1]},n.getMask=function(a,b,c){switch(a){case 0:return(b+c)%2==0;case 1:return b%2==0;case 2:return c%3==0;case 3:return(b+c)%3==0;case 4:return(Math.floor(b/2)+Math.floor(c/3))%2==0;case 5:return b*c%2+b*c%3==0;case 6:return(b*c%2+b*c%3)%2==0;case 7:return(b*c%3+Math.floor((b+c)%2))%2==0;default:throw new Error("bad maskPattern:")+a}},n.getErrorCorrectPolynomial=function(a){for(var b=new r([1],0),c=0;a>c;c++)b=b.multiply(new r([1, n.gexp(c)],0));return b},n.getLengthInBits=function(a,b){if(1<=b&&10>b)switch(a){case 1:return 10;case 2:return 9;case 4:return 8;case 8:return 8;default:throw new Error("mode:")+a}else if(27>b)switch(a){case 1:return 12;case 2:return 11;case 4:return 16;case 8:return 10;default:throw new Error("mode:")+a}else if(41>b)switch(a){case 1:return 14;case 2:return 13;case 4:return 16;case 8:return 12;default:throw new Error("typeNumber:")+b}},n.getRSBlocks=function(a,b){var c=n.getRsBlockTable(a,b);if(void 0==c)throw new Error("bad rs block @ typeNumber:"+a+"/"+b);for(var d=c.length/3,e=[],f=0;d>f;f++)for(var g=c[3*f+0],h=c[3*f+1],i=c[3*f+2],j=0;g>j;j++)e.push(new n(h,i));return e},n.getRsBlockTable=function(a,b){switch(b){case 1:return n.RS_BLOCK_TABLE[4*(a-1)+0];case 0:return n.RS_BLOCK_TABLE[4*(a-1)+1];case 3:return n.RS_BLOCK_TABLE[4*(a-1)+2];case 2:return n.RS_BLOCK_TABLE[4*(a-1)+3];default:return void 0}},n.RS_BLOCK_TABLE=[[1,26,19],[1,26,16],[1,26,13],[1,26,9],[1,44,34],[1,44,28],[1,44,22],[1,44,16],[1,70,55],[1,70,44],[2,35,17],[2,35,13],[1,100,80],[2,50,32],[2,50,24],[4,25,9],[1,134,108],[2,67,43],[2,33,15,2,34,16],[4,33,11,4,34,12],[2,86,68],[4,43,27],[4,43,19],[4,43,15],[2,98,78],[4,49,31],[2,32,14,4,33,15],[4,39,13,4,40,14],[2,121,97],[2,60,38,2,61,39],[4,40,18,2,41,19],[4,40,14,4,41,15],[2,146,116],[3,58,36,2,59,37],[4,36,16,4,37,17],[4,36,12,4,37,13],[2,86,68,2,87,69],[4,69,43,1,70,44],[6,43,19,2,44,20],[6,43,15,2,44,16],[4,101,81],[1,80,50,4,81,51],[4,50,22,4,51,23],[3,36,12,8,37,13],[2,116,92,2,117,93],[6,58,36,2,59,37],[4,46,20,6,47,21],[7,42,14,4,43,15],[4,133,107],[8,59,37,1,60,38],[8,44,20,4,45,21],[12,33,11,4,34,12],[3,145,115,1,146,116],[4,64,40,5,65,41],[11,36,16,5,37,17],[11,36,12,5,37,13],[5,109,87,1,110,88],[5,65,41,5,66,42],[5,54,24,7,55,25],[11,36,12,7,37,13],[5,122,98,1,123,99],[7,73,45,3,74,46],[15,43,19,2,44,20],[3,45,15,13,46,16],[1,135,107,5,54,24,7,55,25],[10,74,46,1,75,47],[1,50,22,15,51,23],[2,42,14,17,43,15],[5,150,120,1,151,121],[9,69,43,4,70,44],[17,50,22,1,51,23],[2,42,14,19,43,15],[3,141,113,4,70,44,11,36,16,5,37,17],[3,70,44,11,36,16,5,37,17],[17,50,22,4,51,23],[9,43,15,16,44,16],[3,135,107,5,54,24,7,55,25],[3,74,46,13,75,47],[15,54,24,5,55,25],[15,43,15,10,44,16],[4,144,116,4,70,44,13,36,16,5,37,17],[17,68,42,4,69,43],[17,50,22,6,51,23],[19,46,16,6,47,17],[2,139,111,7,64,40,14,36,16,4,37,17],[4,64,40,14,36,16,4,37,17],[11,36,16,14,36,16,2,37,17],[11,36,12,16,37,13],[4,151,121,6,75,47,16,50,22,7,51,23],[6,75,47,14,36,16,4,37,17],[11,36,16,16,36,16,4,37,17],[11,36,12,14,37,13],[0,0,0] ],n.getLostPoint=function(a){for(var b=a.getModuleCount(),c=0,d=0;b>d;d++)for(var e=0;b>e;e++){for(var f=0,g=a.isDark(d,e),h=-1;1>=h;h++)if(!(0>d+h||b<=d+h))for(var i=-1;1>=i;i++)0>e+i||b<=e+i||0==h&&0==i||g==a.isDark(d+h,e+i)&&f++;f>5&&(c+=3+f-5)}for(var d=0;b-1>d;d++)for(var e=0;b-1>e;e++){var j=0;a.isDark(d,e)&&j++,a.isDark(d+1,e)&&j++,a.isDark(d,e+1)&&j++,a.isDark(d+1,e+1)&&j++,0!=j&&4!=j||(c+=3)}for(var d=0;b>d;d++)for(var e=0;b>e;e++)if(a.isDark(d,e)){for(var k=0;13>k;k++)if(e+k<b&&a.isDark(d,e+k))k++;else{if(5>k)break; c+=3+(k-5); break}}for(var e=0;b>e;e++){for(var l=0,m=0,d=0;b>d;d++)a.isDark(d,e)&&l++;m+=Math.abs(l/b-.5)*20}return c+l};function a(a,b){this._el=a,this._htOption=b}a.prototype.draw=function(a){var b=this._el,c=this._htOption;var d=document.createElement("canvas");d.width=c.width,d.height=c.height;var e=d.getContext("2d");var f=a.getModuleCount();var g=c.width/f;var h=c.height/f;e.fillStyle=c.colorDark;for(var i=0;i<f;i++)for(var j=0;j<f;j++)a.isDark(i,j)&&e.fillRect(Math.round(j*g),Math.round(i*h),Math.ceil(g),Math.ceil(h));b.innerHTML="",b.appendChild(d)},a.prototype.makeImage=function(){if("undefined"==typeof Image)throw new Error("Image is undefined");var a=this._el.firstChild;var b=new Image;b.src=a.toDataURL("image/png");return b};var b=function(a,b){this._htOption={width:256,height:256,colorDark:"#000000",colorLight:"#ffffff"};if(typeof b=="string"&&(b={text:b}),b)for(var c in b)this._htOption[c]=b[c];if(typeof a=="string"&&(a=document.getElementById(a)),!a)throw new Error("Invalid element");this._el=a,this._android=i(),this._oQRCode=null,this._oDrawing=new a(this._el,this._htOption),this._htOption.text&&this.makeCode(this._htOption.text)};b.prototype.makeCode=function(b){this._oQRCode=new t(0,1),this._oQRCode.addData(b),this._oQRCode.make(),this._oDrawing.draw(this._oQRCode)};window.QRCode=b;
+</script>
+
+<script>
+(function(){
+  // ====== State ======
+  const state = {
+    A:[null,null,null,null],
+    B:[null,null,null,null],
+    used:new Set(),
+    activeIndex:0,
+    mode:'diff', // 'diff' | 'sub' | 'add'
+    goal:'max',  // 'max' | 'min'
+    round:1,
+    roundTotal:10,
+    score:0,
+    startTime: Date.now(),
+    logs: [] // {time, mode, goal, A, B, value, bestB, bestVal, ok, seconds}
+  };
+
+  // ====== Helpers ======
+  const qs = s => document.querySelector(s);
+  const range = n => Array.from({length:n}, (_,i)=>i);
+
+  function shuffledDigits(){
+    const ds = range(10);
+    for(let i=ds.length-1;i>0;i--){
+      const j=Math.floor(Math.random()*(i+1));
+      [ds[i],ds[j]]=[ds[j],ds[i]];
+    }
+    return ds;
+  }
+  function randomA(){
+    const deck = shuffledDigits();
+    const idx = deck.findIndex(d=>d!==0); // 首位不可 0
+    const first = deck.splice(idx,1)[0];
+    const next = deck.splice(0,3);
+    return [first,...next];
+  }
+  function randomAWithConstraint(mode){
+    let a = randomA();
+    if (mode==='diff'){ // 相差題型時，千位不可為 1（避免尚未教絕對值的混淆）
+      let guard=0;
+      while(a[0]===1 && guard<50){ a = randomA(); guard++; }
+    }
+    return a;
+  }
+  const digitsToNumber = digs => digs.reduce((a,d)=>a*10+d,0);
+  function slotsToNumber(slots){
+    if (slots.some(x=>x===null)) return null;
+    if (slots[0]===0) return null; // 首位不可 0
+    return digitsToNumber(slots);
+  }
+  function permutationsK(arr, k){
+    const n=arr.length, used=Array(n).fill(false), cur=[], out=[];
+    (function dfs(){
+      if(cur.length===k){ out.push(cur.slice()); return; }
+      for(let i=0;i<n;i++){
+        if(used[i]) continue;
+        used[i]=true; cur.push(arr[i]);
+        dfs(); cur.pop(); used[i]=false;
+      }
+    })();
+    return out;
+  }
+  function bestB(aNum, remaining, mode, goal){
+    let best=null;
+    for(const perm of permutationsK(remaining,4)){
+      if (perm[0]===0) continue; // B 千位不可 0
+      const B = digitsToNumber(perm);
+      let val = mode==='diff' ? Math.abs(aNum-B) : (mode==='sub' ? aNum-B : aNum+B);
+      if(!best) best={B,val};
+      else if (goal==='max' ? val>best.val : val<best.val) best={B,val};
+    }
+    return best;
+  }
+  function nowISO(){ return new Date().toISOString().replace('T',' ').slice(0,19); }
+
+  // ====== Audio (WebAudio tones) ======
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const actx = new AudioCtx();
+  function beep(freq=880, duration=120, type='sine', vol=0.2){
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type=type; o.frequency.value=freq;
+    g.gain.value=vol;
+    o.connect(g); g.connect(actx.destination);
+    o.start();
+    setTimeout(()=>{ o.stop(); }, duration);
+  }
+  function placeSound(){ beep(660,80,'triangle',0.15); }
+  function successSound(){
+    beep(784,120,'sine',0.25);
+    setTimeout(()=>beep(988,160,'sine',0.22),110);
+  }
+  function failSound(){
+    beep(220,160,'sawtooth',0.22);
+    setTimeout(()=>beep(180,200,'sawtooth',0.18),150);
+  }
+
+  // ====== Petal animation ======
+  function spawnPetals(x, y, n=16){
+    for(let i=0;i<n;i++){
+      const s = document.createElement('div');
+      s.className='petal';
+      s.textContent = (Math.random()<0.5?'🌻':'🌼');
+      const dx = (Math.random()*2-1)*220;
+      const dy = - (220 + Math.random()*240);
+      s.style.left = x+'px';
+      s.style.top = y+'px';
+      s.style.setProperty('--sx','0px');
+      s.style.setProperty('--sy','0px');
+      s.style.setProperty('--tx', dx+'px');
+      s.style.setProperty('--ty', dy+'px');
+      s.style.fontSize = (18+Math.random()*10)+'px';
+      document.body.appendChild(s);
+      setTimeout(()=> s.remove(), 1300);
+    }
+  }
+
+  // ====== DOM ======
+  const elCards = qs('#cards');
+  const elSlotsA = qs('#slotsA');
+  const elSlotsB = qs('#slotsB');
+  const elOp = qs('#opIcon');
+  const elScore = qs('#score');
+  const elRound = qs('#round');
+  const elRoundTotal = qs('#roundTotal');
+  const elWrongTable = qs('#wrongTable tbody');
+  const elLogTable = qs('#logTable tbody');
+
+  // ====== Render ======
+  function renderCards(){
+    elCards.innerHTML='';
+    for(let d=0; d<=9; d++){
+      const b = document.createElement('button');
+      b.className = 'card' + (state.used.has(d)?' used':'');
+      b.textContent = d;
+      if (!state.used.has(d)){
+        b.addEventListener('click', ()=>{
+          placeDigit(d);
+          placeSound();
+        });
+      }
+      elCards.appendChild(b);
+    }
+  }
+  function renderSlots(container, group){
+    container.innerHTML='';
+    const arr = (group==='A')? state.A : state.B;
+    for(let i=0;i<4;i++){
+      const div = document.createElement('div');
+      const filled = arr[i]!==null;
+      const active = (group==='B' && state.activeIndex===i);
+      div.className = 'slot'+(filled?' filled':'')+(active?' active':'');
+      div.textContent = filled? arr[i] : '?';
+      div.title = (i===0 ? '首位不可為 0' : '點選以選取欄位');
+      if (group==='B'){
+        div.addEventListener('click', ()=>{
+          state.activeIndex = i; render();
+        });
+      }
+      if (filled && group==='B'){
+        const btn = document.createElement('button');
+        btn.className='clear'; btn.textContent='收回';
+        btn.addEventListener('click', (e)=>{
+          e.stopPropagation(); clearAt(i); render();
+        });
+        div.appendChild(btn);
+      }
+      container.appendChild(div);
+    }
+  }
+  function renderOp(){
+    elOp.textContent = (state.mode==='diff')? '?' : (state.mode==='sub' ? '−' : '+');
+  }
+  function render(){
+    renderCards();
+    renderSlots(elSlotsA,'A');
+    renderSlots(elSlotsB,'B');
+    renderOp();
+    elScore.textContent = state.score;
+    elRound.textContent = state.round;
+    elRoundTotal.textContent = state.roundTotal;
+  }
+
+  // ====== Actions ======
+  function newQuestion(resetRound=false){
+    // 隨機題型與目標
+    const modes = ['diff','sub','add'];
+    const goals = ['max','min'];
+    state.mode = modes[Math.floor(Math.random()*modes.length)];
+    state.goal = goals[Math.floor(Math.random()*goals.length)];
+
+    // 依題型限制 A（diff 題型：A 千位不可為 1）
+    state.A = randomAWithConstraint(state.mode);
+    state.B = [null,null,null,null];
+    state.used = new Set(state.A);
+    state.activeIndex = 0;
+    state.startTime = Date.now();
+
+    if (!resetRound){
+      if (state.round < state.roundTotal) state.round += 1;
+    }
+    render();
+  }
+
+  function placeDigit(d){
+    if (state.used.has(d)) return;
+    const i = state.activeIndex;
+    if (i==null) return;
+    if (state.B[i]!==null) return;
+    if (i===0 && d===0){ alert('B 的千位不可為 0'); return; }
+    state.B[i]=d;
+    state.used.add(d);
+    state.activeIndex = (i<3)? i+1 : null;
+  }
+
+  function clearAt(i){
+    const v = state.B[i];
+    if (v===null) return;
+    state.B[i]=null;
+    state.used.delete(v);
+    state.activeIndex = i;
+  }
+
+  function checkAnswer(clickEvent){
+    const aNum = slotsToNumber(state.A);
+    const bNum = slotsToNumber(state.B);
+    if (aNum==null){ alert('請先出題'); return; }
+    if (bNum==null){ alert('請先完成 B'); return; }
+    const remaining = range(10).filter(d=>!state.A.includes(d));
+    const best = bestB(aNum, remaining, state.mode, state.goal);
+    const current = (state.mode==='diff')? Math.abs(aNum-bNum) : (state.mode==='sub' ? aNum-bNum : aNum+bNum);
+    const ok = (bNum===best.B);
+    const typeText = (state.goal==='max'?'最大':'最小');
+    const label = (state.mode==='add'?'和':'差');
+    const msg = (ok?'✅ 最佳解！':'❌ 不是最佳解')+
+                `\nA=${aNum}, B=${bNum}`+
+                `\n目前值=${current}`+
+                `\n最佳 B=${best.B} → 值=${best.val}`+
+                `\n目標：${typeText}（${state.mode==='diff'?'|A−B|':state.mode==='sub'?'A−B':'A＋B'}），並算出${label}`;
+    alert(msg);
+
+    // 音效 + 花瓣
+    if (ok){
+      successSound();
+      const x = (clickEvent && clickEvent.clientX) || window.innerWidth/2;
+      const y = (clickEvent && clickEvent.clientY) || window.innerHeight/2;
+      spawnPetals(x,y,18);
+      state.score += 10;
+    }else{
+      failSound();
+    }
+
+    // 記錄（教師模式）
+    const elapsed = Math.round((Date.now()-state.startTime)/1000);
+    const row = { time: nowISO(), mode: state.mode, goal: state.goal, A: aNum, B: bNum, value: current, bestB: best.B, bestVal: best.val, ok: ok ? 'Y':'N', seconds: elapsed };
+    state.logs.push(row);
+    appendLogRow(row);
+    if (!ok) appendWrongRow({round:state.round, ...row});
+
+    // 若 10 題結束，顯示成績
+    if (state.round >= state.roundTotal){
+      const correctCount = state.logs.filter(r=>r.ok==='Y').length;
+      setTimeout(()=>alert(`🏁 關卡結束！總分：${state.score} 分（最佳解題數：${correctCount} / ${state.roundTotal}）`), 120);
+    }
+    render();
+  }
+
+  function appendWrongRow(row){
+    const tbody = document.querySelector('#wrongTable tbody');
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${row.round}</td><td>${row.A}</td><td>${row.mode}</td><td>${row.goal}</td>
+      <td>${row.B}</td><td>${row.value}</td><td>${row.bestB}</td><td>${row.bestVal}</td><td>${row.seconds}</td>`;
+    tbody.appendChild(tr);
+  }
+
+  function appendLogRow(row){
+    const idx = state.logs.length;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${idx}</td><td>${row.time}</td><td>${row.mode}</td><td>${row.goal}</td>
+      <td>${row.A}</td><td>${row.B}</td><td>${row.value}</td><td>${row.bestB}</td><td>${row.bestVal}</td><td>${row.ok}</td><td>${row.seconds}</td>`;
+    document.querySelector('#logTable tbody').appendChild(tr);
+  }
+
+  function exportCSV(){
+    const head = ['#','time','mode','goal','A','B','value','bestB','bestVal','ok','seconds'];
+    const lines = [head.join(',')];
+    state.logs.forEach((r,i)=>{
+      lines.push([i+1,r.time,r.mode,r.goal,r.A,r.B,r.value,r.bestB,r.bestVal,r.ok,r.seconds].join(','));
+    });
+    const blob = new Blob([lines.join('\n')], {type:'text/csv;charset=utf-8;'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'sunflower_math_logs.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  // QR overlay
+  const elQRWrap = document.getElementById('qrWrap');
+  const elQR = document.getElementById('qrcode');
+  const elQRURL = document.getElementById('qrURL');
+  function showQR(){
+    elQRWrap.style.display='flex';
+    const url = location.href;
+    elQRURL.textContent = url;
+    elQR.innerHTML = '';
+    new QRCode(elQR, {text: url, width: 256, height: 256, colorDark: "#111827", colorLight: "#ffffff"});
+  }
+  function closeQR(){ elQRWrap.style.display='none'; }
+
+  // ====== Events ======
+  document.getElementById('btnRestart').addEventListener('click', ()=>{
+    if (!confirm('重新開始 10 題？現有紀錄將清空。')) return;
+    state.round=1; state.score=0; state.logs=[];
+    document.querySelector('#wrongTable tbody').innerHTML=''; 
+    document.querySelector('#logTable tbody').innerHTML='';
+    newQuestion(true);
+  });
+  document.getElementById('btnClearB').addEventListener('click', ()=>{
+    state.B=[null,null,null,null];
+    state.used=new Set(state.A);
+    state.activeIndex=0;
+    render();
+  });
+  document.getElementById('btnCheck').addEventListener('click', (e)=>checkAnswer(e));
+  document.getElementById('btnNext').addEventListener('click', ()=>{
+    if (state.round >= state.roundTotal){ alert('本輪已到第 10 題，請重新開始。'); return; }
+    newQuestion();
+  });
+  document.getElementById('btnExport').addEventListener('click', exportCSV);
+  document.getElementById('btnShowQR').addEventListener('click', showQR);
+  document.getElementById('btnCloseQR').addEventListener('click', closeQR);
+  document.addEventListener('keydown', (e)=>{ if (e.key==='Enter') document.getElementById('btnCheck').click(); });
+
+  // 初始
+  state.round=1; state.score=0; state.logs=[];
+  newQuestion(true);
+  render();
+})();
+</script>
+</body>
+</html>
